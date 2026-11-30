@@ -253,9 +253,9 @@ textarea.inp{min-height:110px;font-size:12px;font-family:ui-monospace,Menlo,mono
 .acctile .av .u{font-size:11px;font-weight:600;color:var(--ink3)}
 .acctile .as{font-size:10.5px;color:var(--ink3);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .acctile.on .as{color:var(--ink2)}
-.acctile .an .tbadge{margin-left:auto;flex:0 0 auto;font-size:9px;font-weight:700;letter-spacing:-.01em;color:var(--ink3);background:var(--card);border:1px solid var(--line);border-radius:5px;padding:1px 4px}
-.acctile .an .tbadge.credit{color:var(--warn);border-color:var(--warn)}
-.acctile .an .tbadge.debit{color:var(--blue)}
+.acctile .as .tbadge{display:inline-block;font-size:9px;font-weight:700;letter-spacing:-.01em;color:var(--ink2);background:var(--line2);border-radius:4px;padding:1px 4px;margin-right:2px;vertical-align:1px}
+.acctile .as .tbadge.credit{color:var(--warn);background:rgba(192,86,63,.10)}
+.acctile .as .tbadge.debit{color:var(--blue);background:rgba(63,111,158,.10)}
 .card-head .tbadge{font-size:9.5px;font-weight:700;color:var(--ink3);background:var(--line2);border-radius:5px;padding:1px 5px;vertical-align:1px}
 .card-head .tbadge.credit{color:var(--warn)}
 .card-head .tbadge.debit{color:var(--blue)}
@@ -1608,13 +1608,13 @@ function renderAssets(){
     if (!spent && a.saving) { primary = a.saving; plabel = '저축·투자'; }
     if (!spent && !a.saving && a.income) { primary = a.income; plabel = '수입'; }
     var on = state.accFocus === a.id;
+    var tcls = 'tbadge' + (a.type === 'credit_card' ? ' credit' : (a.type === 'debit_card' ? ' debit' : ''));
     html += '<button class="acctile' + (on?' on':'') + '" data-act="acc-focus" data-id="' + a.id + '">' +
-      '<span class="an">' + (ACC_ICON[a.type]||'📁') + ' <em>' + esc(a.name) + '</em>' +
-        '<span class="tbadge' + (a.type === 'credit_card' ? ' credit' : (a.type === 'debit_card' ? ' debit' : '')) + '">' +
-          (ACC_TYPE[a.type]||'기타') + '</span></span>' +
+      '<span class="an">' + (ACC_ICON[a.type]||'📁') + ' <em>' + esc(a.name) + '</em></span>' +
       '<span class="av num' + (plabel === '수입' ? ' inc' : '') + '" style="display:block' + (plabel === '지출' && spent ? ';color:var(--warn)' : '') + '">' +
         (primary ? fmt(primary) : '0') + '<span class="u">원</span></span>' +
-      '<span class="as">' + (primary ? plabel : '내역 없음') +
+      '<span class="as"><span class="' + tcls + '">' + (ACC_TYPE[a.type]||'기타') + '</span>' +
+        (primary ? ' ' + plabel : ' 내역 없음') +
         (a.income && plabel !== '수입' ? ' · 수입 ' + man(a.income) : '') +
         (a.saving && plabel !== '저축·투자' ? ' · 저축 ' + man(a.saving) : '') + '</span>' +
       '</button>';
@@ -1624,9 +1624,8 @@ function renderAssets(){
   var cards = cardTotals(ym);
   html += '<div class="cardsum" id="cardSum">' +
     '<div class="csrow"><span>💳 이번 달 신용카드 사용 (청구 예정)</span><b class="num">' + fmt(cards.credit) + '원</b></div>' +
-    '<div class="sub">기록 ' + fmt(cards.creditRecords) + '원 + 고정 ' + fmt(cards.creditFixed) + '원' +
-      ' · 신용카드 ' + cards.creditCount + '장' +
-      (cards.debitCount ? ' · 체크카드 ' + fmt(cards.debit) + '원' : '') + '</div>' +
+    '<div class="sub">기록 ' + fmt(cards.creditRecords) + '원 + 고정 ' + fmt(cards.creditFixed) + '원 · 신용카드 ' + cards.creditCount + '장</div>' +
+    (cards.debitCount ? '<div class="csrow" style="margin-top:9px"><span>🪪 체크카드 이번 달 사용</span><b class="num">' + fmt(cards.debit) + '원</b></div>' : '') +
     '</div>';
   var any = as.some(function(a){ return a.income || a.expense || a.fixed || a.saving; });
   if (!any) html += '<div class="sub" style="margin-top:12px">이번 달 계좌별 내역이 없습니다. + 버튼으로 첫 기록을 추가해 보세요.</div>';
