@@ -253,6 +253,17 @@ textarea.inp{min-height:110px;font-size:12px;font-family:ui-monospace,Menlo,mono
 .acctile .av .u{font-size:11px;font-weight:600;color:var(--ink3)}
 .acctile .as{font-size:10.5px;color:var(--ink3);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .acctile.on .as{color:var(--ink2)}
+.acctile .an .tbadge{margin-left:auto;flex:0 0 auto;font-size:9px;font-weight:700;letter-spacing:-.01em;color:var(--ink3);background:var(--card);border:1px solid var(--line);border-radius:5px;padding:1px 4px}
+.acctile .an .tbadge.credit{color:var(--warn);border-color:var(--warn)}
+.acctile .an .tbadge.debit{color:var(--blue)}
+.card-head .tbadge{font-size:9.5px;font-weight:700;color:var(--ink3);background:var(--line2);border-radius:5px;padding:1px 5px;vertical-align:1px}
+.card-head .tbadge.credit{color:var(--warn)}
+.card-head .tbadge.debit{color:var(--blue)}
+.cardsum{margin-top:12px;padding:11px 12px;background:var(--bg);border-radius:12px}
+.cardsum .csrow{display:flex;align-items:baseline;gap:8px;font-size:12px;color:var(--ink2);white-space:nowrap}
+.cardsum .csrow b{margin-left:auto;font-size:15px;font-weight:800;letter-spacing:-.02em;color:var(--ink)}
+.cardsum .sub{margin-top:4px;white-space:normal}
+.ibadge{display:inline-block;font-size:9.5px;font-weight:700;color:var(--point);background:var(--point-soft);border-radius:5px;padding:1px 4px;vertical-align:1px}
 .split{display:flex;gap:8px;margin-top:12px}
 .split>div{flex:1;background:var(--bg);border-radius:11px;padding:9px 10px;min-width:0}
 .split span{display:block;font-size:10.5px;color:var(--ink3);white-space:nowrap}
@@ -409,8 +420,11 @@ var CATS = [
   {id:'기타', c:'var(--cat9)'}
 ];
 var WD = ['일','월','화','수','목','금','토'];
-var ACC_ICON = {hub:'🏦', card:'💳', invest:'📈', cash:'💵', etc:'📁'};
-var ACC_TYPE = {hub:'입금·허브', card:'카드', invest:'투자·저축', cash:'현금', etc:'기타'};
+var ACC_ICON = {hub:'🏦', credit_card:'💳', debit_card:'🪪', invest:'📈', cash:'💵', etc:'📁'};
+var ACC_TYPE = {hub:'입금·허브', credit_card:'신용카드', debit_card:'체크카드', invest:'투자·저축', cash:'현금', etc:'기타'};
+var ACC_TYPES = ['hub','credit_card','debit_card','invest','cash','etc'];   /* 계좌 종류 표시 순서 */
+/* 구버전 종류 이름 (card / bank / other) → 현재 이름 */
+var ACC_TYPE_ALIAS = {bank:'hub', other:'etc'};
 var KIND_LABEL = {invest:'투자', saving:'저축', expense:'지출', transfer:'이체'};
 var TYPE_LABEL = {expense:'지출', income:'수입', invest:'투자', saving:'저축', transfer:'이체'};
 
@@ -481,7 +495,13 @@ function normalize(d){
   d.settings  = d.settings || {theme:'auto'};
   d.meta      = d.meta || s.meta;
 
-  d.accounts.forEach(function(a){ if (!a.type) a.type = 'etc'; if (a.active === undefined) a.active = true; });
+  /* 계좌 종류 마이그레이션: card → 신용카드/체크카드(이름에 '체크'), bank/other → hub/etc */
+  d.accounts.forEach(function(a){
+    if (ACC_TYPE_ALIAS[a.type]) a.type = ACC_TYPE_ALIAS[a.type];
+    if (a.type === 'card') a.type = (String(a.name || '').indexOf('체크') >= 0) ? 'debit_card' : 'credit_card';
+    if (!a.type || !ACC_TYPE[a.type]) a.type = 'etc';
+    if (a.active === undefined) a.active = true;
+  });
   d.incomes.forEach(function(i){ if (!i.currency) i.currency = 'KRW'; });
   d.fixed.forEach(function(f){ if (!f.currency) f.currency = 'KRW'; });
   d.recurring.forEach(function(it){
@@ -501,6 +521,10 @@ function normalize(d){
   d.records.forEach(function(r){
     if (!r.currency) r.currency = 'KRW';
     if (r.type !== 'income' && r.type !== 'invest' && r.type !== 'saving' && r.type !== 'transfer') r.type = 'expense';
+    /* 할부 정보가 반쪽만 남아 있으면 일반 기록으로 되돌린다 */
+    if (r.installmentGroupId && !(Number(r.installmentTotal) >= 2 && Number(r.installmentIndex) >= 1)) {
+      delete r.installmentGroupId; delete r.installmentIndex; delete r.installmentTotal;
+    }
   });
   return d;
 }
@@ -1012,6 +1036,56 @@ function accountStats(ym){
   return rows;
 }
 
+/* ---------- 카드 종류 / 할부 ---------- */
+function accTypeOf(id){
+  var a = byId(db.accounts, id);
+  return a ? a.type : null;
+}
+function isCreditAccount(id){ return accTypeOf(id) === 'credit_card'; }
+function isInstallment(r){
+  return !!(r && r.installmentGroupId && Number(r.installmentTotal) >= 2 && Number(r.installmentIndex) >= 1);
+}
+/* 이번 달 카드 사용(청구 예정) 합계 — 기록 + 고정 포함 */
+function cardTotals(ym){
+  var out = {credit:0, creditRecords:0, creditFixed:0, creditCount:0, cards:0,
+             debit:0, debitRecords:0, debitFixed:0, debitCount:0};
+  accountStats(ym).forEach(function(a){
+    var spent = a.expense + a.fixed;
+    if (a.type === 'credit_card') {
+      out.credit += spent; out.creditRecords += a.expense; out.creditFixed += a.fixed;
+      out.creditCount++; if (spent) out.cards++;
+    } else if (a.type === 'debit_card') {
+      out.debit += spent; out.debitRecords += a.expense; out.debitFixed += a.fixed;
+      out.debitCount++;
+    }
+  });
+  return out;
+}
+/* 같은 일자 유지한 채 n개월 뒤 날짜 (31일 → 그 달 말일 보정) */
+function addMonthKeepDay(ds, n){
+  var p = String(ds).split('-');
+  var y = Number(p[0]), m = Number(p[1]), day = Number(p[2]);
+  var t = new Date(y, m - 1 + n, 1);
+  var target = ymOf(t);
+  return target + '-' + pad(Math.min(day, daysIn(target)));
+}
+function installmentDates(ds, n){
+  var out = [];
+  for (var i = 0; i < n; i++) out.push(addMonthKeepDay(ds, i));
+  return out;
+}
+/* 총액을 N회차로 균등 분할. 나누어떨어지지 않는 잔여분(원/센트)은 1회차에 합산. */
+function splitInstallment(amount, currency, n){
+  n = Math.max(1, Math.round(Number(n) || 1));
+  var unit = (currency === 'USD') ? 100 : 1;
+  var total = Math.round((Number(amount) || 0) * unit);
+  var base = Math.floor(total / n);
+  var rem = total - base * n;
+  var out = [];
+  for (var i = 0; i < n; i++) out.push((base + (i === 0 ? rem : 0)) / unit);
+  return out;
+}
+
 /* ---------- 차트 집계 ---------- */
 function expensesByCategory(ym){
   var map = {};
@@ -1126,6 +1200,8 @@ var state = {
   formCategory: '식비',
   formAccount: '',
   formCurrency: 'KRW',
+  formInstallment: 1,          /* 할부 개월 수 (1 = 일시불) */
+  formInstMode: 'preset',      /* preset | custom */
   editId: null,
   sheet: null,
   checkMode: 'week',
@@ -1177,6 +1253,7 @@ function accountOptions(sel){
 function recordRow(r, showDate){
   var t = TYPE_LABEL[r.type] || '지출';
   var inc = r.type === 'income';
+  var inst = isInstallment(r);
   var meta = [];
   if (showDate) meta.push(dayLabel(r.date));
   meta.push(t);
@@ -1191,7 +1268,9 @@ function recordRow(r, showDate){
   return '<div class="lrow"' + (editable ? ' data-act="edit-record" data-id="' + r.id + '" role="button" tabindex="0"' : '') + '>' +
     '<span class="dot" style="background:' + col + '"></span>' +
     '<div class="main"><div class="nm">' + esc(r.memo || t) + '</div>' +
-    '<div class="meta">' + esc(meta.join(' · ')) + '</div></div>' +
+    '<div class="meta">' + esc(meta.join(' · ')) +
+      (inst ? ' <span class="ibadge">할부 ' + r.installmentIndex + '/' + r.installmentTotal + '</span>' : '') +
+    '</div></div>' +
     '<div class="amt' + (inc?' inc':'') + ' num">' + sign + fmt(krwRec(r)) +
       (r.currency === 'USD' ? '<small>$' + fmtUsd(r.amount) + '</small>' : '') + '</div>' +
     '<button class="xbtn" data-act="del-record" data-id="' + r.id + '" aria-label="삭제">✕</button>' +
@@ -1487,7 +1566,9 @@ function accountDetailHTML(ym, id){
   var fx = db.fixed.filter(function(f){ return f.accountId === id && f.active !== false; });
   var incs = db.incomes.filter(function(i){ return i.accountId === id && i.active !== false; });
   var t = '<div class="card" id="accDetail">' +
-    '<div class="card-head"><h3>' + (ACC_ICON[a.type]||'📁') + ' ' + esc(a.name) + '</h3><span class="right">' + monthLabel(ym) + '</span></div>' +
+    '<div class="card-head"><h3>' + (ACC_ICON[a.type]||'📁') + ' ' + esc(a.name) + '</h3><span class="right">' +
+      '<span class="tbadge' + (a.type === 'credit_card' ? ' credit' : (a.type === 'debit_card' ? ' debit' : '')) + '">' +
+        (ACC_TYPE[a.type]||'기타') + '</span> · ' + monthLabel(ym) + '</span></div>' +
     '<div class="stats" style="margin-top:0">' +
       '<div><span>수입</span><b class="inc num">' + fmt(stat.income) + '</b></div>' +
       '<div><span>지출</span><b class="num">' + fmt(stat.expense + stat.fixed) + '</b></div>' +
@@ -1528,7 +1609,9 @@ function renderAssets(){
     if (!spent && !a.saving && a.income) { primary = a.income; plabel = '수입'; }
     var on = state.accFocus === a.id;
     html += '<button class="acctile' + (on?' on':'') + '" data-act="acc-focus" data-id="' + a.id + '">' +
-      '<span class="an">' + (ACC_ICON[a.type]||'📁') + ' <em>' + esc(a.name) + '</em></span>' +
+      '<span class="an">' + (ACC_ICON[a.type]||'📁') + ' <em>' + esc(a.name) + '</em>' +
+        '<span class="tbadge' + (a.type === 'credit_card' ? ' credit' : (a.type === 'debit_card' ? ' debit' : '')) + '">' +
+          (ACC_TYPE[a.type]||'기타') + '</span></span>' +
       '<span class="av num' + (plabel === '수입' ? ' inc' : '') + '" style="display:block' + (plabel === '지출' && spent ? ';color:var(--warn)' : '') + '">' +
         (primary ? fmt(primary) : '0') + '<span class="u">원</span></span>' +
       '<span class="as">' + (primary ? plabel : '내역 없음') +
@@ -1537,6 +1620,14 @@ function renderAssets(){
       '</button>';
   });
   html += '</div>';
+  /* 이번 달 카드 사용(청구 예정) 요약 */
+  var cards = cardTotals(ym);
+  html += '<div class="cardsum" id="cardSum">' +
+    '<div class="csrow"><span>💳 이번 달 신용카드 사용 (청구 예정)</span><b class="num">' + fmt(cards.credit) + '원</b></div>' +
+    '<div class="sub">기록 ' + fmt(cards.creditRecords) + '원 + 고정 ' + fmt(cards.creditFixed) + '원' +
+      ' · 신용카드 ' + cards.creditCount + '장' +
+      (cards.debitCount ? ' · 체크카드 ' + fmt(cards.debit) + '원' : '') + '</div>' +
+    '</div>';
   var any = as.some(function(a){ return a.income || a.expense || a.fixed || a.saving; });
   if (!any) html += '<div class="sub" style="margin-top:12px">이번 달 계좌별 내역이 없습니다. + 버튼으로 첫 기록을 추가해 보세요.</div>';
   html += '<button class="ghost" data-act="add-account">+ 계좌·카드 추가</button></div>';
@@ -1992,6 +2083,46 @@ function captureForm(){
   var m = document.getElementById('f-memo');   if (m) state.formMemo = m.value;
   var d = document.getElementById('f-date');   if (d) state.formDate = d.value;
   var c = document.getElementById('f-account'); if (c) state.formAccount = c.value;
+  var ic = document.getElementById('f-inst-custom');
+  if (ic && state.formInstMode === 'custom') state.formInstallment = Number(ic.value) || 1;
+}
+function instMonths(){ return Math.max(1, Math.round(Number(state.formInstallment) || 1)); }
+function instHintText(){
+  var n = instMonths();
+  if (n < 2) return '';
+  var amount = Number(state.formAmount) || 0;
+  var cur = state.formCurrency || 'KRW';
+  var money = function(v){ return cur === 'USD' ? '$' + fmtUsd(v) : fmt(v) + '원'; };
+  if (!amount) return n + '개월 할부 · 금액을 입력하면 월별 금액이 나뉩니다';
+  var parts = splitInstallment(amount, cur, n);
+  var dates = installmentDates(state.formDate || todayStr(), n);
+  var same = parts.length > 1 && Math.abs(parts[0] - parts[1]) < 0.005;
+  return n + '개월 · ' + (same ? '매월 ' + money(parts[1])
+    : '1회차 ' + money(parts[0]) + ' / 이후 ' + money(parts[1])) +
+    ' · ' + dates[0].slice(5).replace('-', '/') + '~' + dates[n-1].slice(5).replace('-', '/') +
+    ' · 총 ' + money(amount);
+}
+function instHint(){
+  var el = document.getElementById('inst-hint');
+  if (el) el.textContent = instHintText();
+}
+function installmentFieldHTML(){
+  var n = instMonths();
+  var custom = (state.formInstMode === 'custom');
+  var presets = [[1,'일시불'],[2,'2개월'],[3,'3개월'],[6,'6개월'],[12,'12개월'],[0,'직접 입력']];
+  var h = '<div class="chips">' + presets.map(function(p){
+    var on = p[0] === 0 ? custom : (!custom && n === p[0]);
+    return '<button class="chip sm' + (on ? ' on' : '') + '" data-act="form-inst" data-n="' + p[0] + '">' + p[1] + '</button>';
+  }).join('') + '</div>';
+  if (custom) {
+    h += '<div style="display:flex;align-items:center;gap:8px;margin-top:9px">' +
+      '<input class="inp num" id="f-inst-custom" type="number" inputmode="numeric" min="2" max="60" step="1"' +
+        ' value="' + (n >= 2 ? n : 2) + '" style="flex:0 0 110px"' +
+        ' oninput="state.formInstallment=this.value;instHint()">' +
+      '<span class="sub">개월 (2~60)</span></div>';
+  }
+  h += '<div class="sub" id="inst-hint" style="margin-top:7px;min-height:16px">' + esc(instHintText()) + '</div>';
+  return h;
 }
 function amtHintText(){
   var v = Number(state.formAmount) || 0;
@@ -2027,7 +2158,18 @@ function recordSheetHTML(){
       }).join('') + '</div>');
   }
 
-  h += field('계좌 · 카드', '<select class="inp" id="f-account" onchange="state.formAccount=this.value">' + accountOptions(state.formAccount) + '</select>');
+  h += field('계좌 · 카드', '<select class="inp" id="f-account" onchange="state.formAccount=this.value;refreshRecordSheet()">' + accountOptions(state.formAccount) + '</select>');
+  /* 할부: 지출 + 신용카드 계좌일 때만 (체크카드·현금 등에는 숨김). 기존 기록 수정 시에는 새 할부를 만들지 않는다. */
+  if (state.formType === 'expense' && !state.editId && isCreditAccount(state.formAccount)) {
+    h += field('할부', installmentFieldHTML());
+  }
+  if (state.editId) {
+    var er = byId(db.records, state.editId);
+    if (isInstallment(er)) {
+      h += '<div class="notice" style="margin-top:14px">할부 ' + er.installmentIndex + '/' + er.installmentTotal +
+        ' 회차입니다. 금액·날짜를 고치면 이번 회차만 바뀌고 나머지 회차는 그대로입니다.</div>';
+    }
+  }
   h += field('메모', '<input class="inp" type="text" id="f-memo" placeholder="예: 점심 김치찌개" value="' + esc(state.formMemo) + '" oninput="state.formMemo=this.value">');
 
   if (state.editId) {
@@ -2053,6 +2195,8 @@ function openRecordSheet(opts){
     state.formCurrency = r.currency || 'KRW';
     state.formAccount = r.accountId || state.formAccount;
     if (r.type === 'expense') state.formCategory = r.category || '식비';
+    state.formInstallment = 1;
+    state.formInstMode = 'preset';
   } else {
     if (opts.date) state.formDate = opts.date;
     if (opts.accountId) state.formAccount = opts.accountId;
@@ -2073,6 +2217,8 @@ function startNewRecord(date){
   state.formCategory = '식비';
   state.formCurrency = 'KRW';
   state.formAccount = (db.accounts[0] && db.accounts[0].id) || '';
+  state.formInstallment = 1;
+  state.formInstMode = 'preset';
   openRecordSheet({});
 }
 
@@ -2152,9 +2298,10 @@ function openAccountSheet(id){
   var h = '';
   h += field('이름', '<input class="inp" id="a-name" type="text" value="' + esc(a?a.name:'') + '" placeholder="예: 신용카드">');
   h += field('종류', '<select class="inp" id="a-type">' +
-    Object.keys(ACC_TYPE).map(function(t){
-      return '<option value="' + t + '"' + ((a?a.type:'card')===t?' selected':'') + '>' + ACC_ICON[t] + ' ' + ACC_TYPE[t] + '</option>';
+    ACC_TYPES.map(function(t){
+      return '<option value="' + t + '"' + ((a?a.type:'credit_card')===t?' selected':'') + '>' + ACC_ICON[t] + ' ' + ACC_TYPE[t] + '</option>';
     }).join('') + '</select>');
+  h += '<div class="sub" style="margin-top:7px">신용카드를 고르면 기록 입력 때 할부(2~60개월)로 나눌 수 있습니다. 체크카드·현금은 즉시 출금으로 잡힙니다.</div>';
   h += field('메모', '<input class="inp" id="a-memo" type="text" value="' + esc(a?a.memo:'') + '" placeholder="선택">');
   if (!isNew) h += '<button class="ghost danger" data-act="sheet-delete" style="margin-top:16px">삭제</button>';
   sheetBody.innerHTML = h;
@@ -2299,7 +2446,7 @@ function saveAccountSheet(id){
   var a = id ? byId(db.accounts, id) : null;
   var name = val('a-name').trim();
   if (!name) { toast('이름을 입력하세요'); return; }
-  if (!a) { a = {id:uid(), name:'', type:'card', memo:'', active:true}; db.accounts.push(a); }
+  if (!a) { a = {id:uid(), name:'', type:'credit_card', memo:'', active:true}; db.accounts.push(a); }
   a.name = name;
   a.type = val('a-type') || 'etc';
   a.memo = val('a-memo');
@@ -2423,6 +2570,33 @@ function saveRecord(){
     }
     state.editId = null;
   } else {
+    /* 할부: 지출 + 신용카드 + 2개월 이상일 때만 N개 기록 생성 */
+    var months = (state.formType === 'expense' && isCreditAccount(accountId)) ? instMonths() : 1;
+    months = Math.min(60, months);
+    if (months >= 2) {
+      var parts = splitInstallment(amount, currency, months);
+      var dates = installmentDates(date, months);
+      var gid = uid();
+      for (var i = 0; i < months; i++) {
+        db.records.push({
+          id: uid(), date: dates[i], amount: parts[i], memo: memo, type: 'expense',
+          currency: currency, fxRate: rate(), category: cat, accountId: accountId,
+          linkKey: null, createdAt: Date.now(),
+          installmentGroupId: gid, installmentIndex: i + 1, installmentTotal: months
+        });
+      }
+      state.formInstallment = 1;
+      state.formInstMode = 'preset';
+      state.month = date.slice(0,7);
+      state.selDate = date;
+      state.formAmount = '';
+      state.formMemo = '';
+      state.formDate = date;
+      state.formAccount = accountId;
+      persist(); closeSheet(); render();
+      toast(months + '개월 할부로 ' + months + '건 기록했습니다');
+      return;
+    }
     db.records.push({
       id: uid(), date: date, amount: amount, memo: memo, type: state.formType,
       currency: currency, fxRate: rate(), category: cat, accountId: accountId,
@@ -2441,6 +2615,22 @@ function editRecord(id){
   openRecordSheet({id:id});
 }
 function delRecord(id){
+  var r = byId(db.records, id);
+  if (!r) return;
+  if (isInstallment(r)) {
+    var only = window.confirm('할부 ' + r.installmentIndex + '/' + r.installmentTotal + ' 회차입니다.\n\n' +
+      '[확인] 이번 회차만 삭제\n[취소] 남은 할부 전체를 지울지 다시 묻습니다');
+    if (only) {
+      db.records = db.records.filter(function(x){ return x.id !== id; });
+      persist(); closeSheet(); render(); toast('이번 회차를 삭제했습니다');
+      return;
+    }
+    var group = db.records.filter(function(x){ return x.installmentGroupId === r.installmentGroupId; });
+    if (!window.confirm('이 할부의 남은 기록 ' + group.length + '건을 모두 삭제할까요?\n(취소하면 아무것도 삭제하지 않습니다)')) return;
+    db.records = db.records.filter(function(x){ return x.installmentGroupId !== r.installmentGroupId; });
+    persist(); closeSheet(); render(); toast('할부 기록 ' + group.length + '건을 삭제했습니다');
+    return;
+  }
   if (!window.confirm('이 기록을 삭제할까요?')) return;
   db.records = db.records.filter(function(x){ return x.id !== id; });
   persist(); closeSheet(); render(); toast('삭제했습니다');
@@ -2595,6 +2785,23 @@ document.addEventListener('click', function(ev){
       captureForm();
       state.formCategory = el.getAttribute('data-cat');
       refreshRecordSheet(); break;
+    case 'form-inst': {
+      captureForm();
+      var raw = Number(el.getAttribute('data-n')) || 0;
+      if (raw === 0) {
+        state.formInstMode = 'custom';
+        if (instMonths() < 2) state.formInstallment = 2;
+      } else {
+        state.formInstMode = 'preset';
+        state.formInstallment = raw;
+      }
+      refreshRecordSheet();
+      if (state.formInstMode === 'custom') {
+        var ci = document.getElementById('f-inst-custom');
+        if (ci) ci.focus();
+      }
+      break;
+    }
     case 'cancel-edit':
       state.editId = null; state.formAmount = ''; state.formMemo = ''; state.formDate = todayStr(); closeSheet(); render(); break;
     case 'edit-record': editRecord(el.getAttribute('data-id')); break;

@@ -1,5 +1,5 @@
 /* 가계부 오프라인 캐시 — 네트워크 우선, 실패하면 캐시 */
-var CACHE = 'ledger-app-v4';
+var CACHE = 'ledger-app-v5';
 
 self.addEventListener('install', function(){ self.skipWaiting(); });
 self.addEventListener('activate', function(e){
