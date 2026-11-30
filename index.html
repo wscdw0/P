@@ -1935,7 +1935,8 @@ function openRecordSheet(opts){
   }
   state.sheet = {kind:'record', id: state.editId || null};
   sheetTitle.textContent = state.editId ? '기록 수정' : '기록 추가';
-  refreshRecordSheet();
+  sheetBody.innerHTML = recordSheetHTML();
+  setSheetSave(state.editId ? '수정 저장' : '저장');
   openSheetPanel();
 }
 function startNewRecord(date){
