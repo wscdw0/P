@@ -259,7 +259,7 @@ textarea.inp{min-height:110px;font-size:12px;font-family:ui-monospace,Menlo,mono
 .card-head .tbadge{font-size:9.5px;font-weight:700;color:var(--ink3);background:var(--line2);border-radius:5px;padding:1px 5px;vertical-align:1px}
 .card-head .tbadge.credit{color:var(--warn)}
 .card-head .tbadge.debit{color:var(--blue)}
-.cardsum{margin-top:12px;padding:11px 12px;background:var(--bg);border-radius:12px}
+.cardsum{margin-top:10px;margin-bottom:12px;padding:11px 12px;background:var(--bg);border-radius:12px}
 .cardsum .csrow{display:flex;align-items:baseline;gap:8px;font-size:12px;color:var(--ink2);white-space:nowrap}
 .cardsum .csrow b{margin-left:auto;font-size:15px;font-weight:800;letter-spacing:-.02em;color:var(--ink)}
 .cardsum .sub{margin-top:4px;white-space:normal}
@@ -1601,6 +1601,13 @@ function renderAssets(){
   as.sort(function(a,b){ return (b.income+b.expense+b.fixed+b.saving) - (a.income+a.expense+a.fixed+a.saving); });
 
   html += '<div class="card"><div class="card-head"><h3>계좌·카드별 이번 달</h3><span class="right">기록 + 고정 포함</span></div>';
+  /* 이번 달 카드 사용(청구 예정) 요약 — 타일보다 위에 먼저 */
+  var cards = cardTotals(ym);
+  html += '<div class="cardsum" id="cardSum">' +
+    '<div class="csrow"><span>💳 이번 달 신용카드 사용 (청구 예정)</span><b class="num">' + fmt(cards.credit) + '원</b></div>' +
+    '<div class="sub">기록 ' + fmt(cards.creditRecords) + '원 + 고정 ' + fmt(cards.creditFixed) + '원 · 신용카드 ' + cards.creditCount + '장</div>' +
+    (cards.debitCount ? '<div class="csrow" style="margin-top:9px"><span>🪪 체크카드 이번 달 사용</span><b class="num">' + fmt(cards.debit) + '원</b></div>' : '') +
+    '</div>';
   html += '<div class="accgrid">';
   as.forEach(function(a){
     var spent = a.expense + a.fixed;
@@ -1620,13 +1627,6 @@ function renderAssets(){
       '</button>';
   });
   html += '</div>';
-  /* 이번 달 카드 사용(청구 예정) 요약 */
-  var cards = cardTotals(ym);
-  html += '<div class="cardsum" id="cardSum">' +
-    '<div class="csrow"><span>💳 이번 달 신용카드 사용 (청구 예정)</span><b class="num">' + fmt(cards.credit) + '원</b></div>' +
-    '<div class="sub">기록 ' + fmt(cards.creditRecords) + '원 + 고정 ' + fmt(cards.creditFixed) + '원 · 신용카드 ' + cards.creditCount + '장</div>' +
-    (cards.debitCount ? '<div class="csrow" style="margin-top:9px"><span>🪪 체크카드 이번 달 사용</span><b class="num">' + fmt(cards.debit) + '원</b></div>' : '') +
-    '</div>';
   var any = as.some(function(a){ return a.income || a.expense || a.fixed || a.saving; });
   if (!any) html += '<div class="sub" style="margin-top:12px">이번 달 계좌별 내역이 없습니다. + 버튼으로 첫 기록을 추가해 보세요.</div>';
   html += '<button class="ghost" data-act="add-account">+ 계좌·카드 추가</button></div>';
