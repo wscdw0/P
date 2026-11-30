@@ -1178,7 +1178,7 @@ function renderHome(){
   /* ---- 요약 ---- */
   html += '<div class="card hero">' +
     '<div class="lab">이번 달 남은 금액</div>' +
-    '<div class="bigline"><b class="big num">' + fmt(rest) + '</b><span class="unit">원</span></div>' +
+    '<div class="bigline"><b class="big num"' + (rest < 0 ? ' style="color:var(--warn)"' : '') + '>' + fmt(rest) + '</b><span class="unit">원</span></div>' +
     '<div class="formula">수입 − 지출 − 투자 − 저축 − 고정 지출</div>' +
     '<div class="stats">' +
       '<div><span>수입</span><b class="inc num">' + fmt(inc) + '</b></div>' +
