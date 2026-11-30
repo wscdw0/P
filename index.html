@@ -107,6 +107,21 @@ input,select,textarea{font:inherit;color:inherit}
 .track>i{display:block;height:100%;border-radius:99px;background:var(--point);transition:width .25s}
 .goal-foot{display:flex;align-items:baseline;font-size:11.5px;color:var(--ink3);margin-top:6px}
 .goal-foot b{margin-left:auto;font-weight:700;color:var(--ink2)}
+.goal-carry{display:inline-block;margin-top:7px;background:var(--bg);border:1px solid var(--line2);border-radius:8px;
+  padding:4px 9px;font-size:11px;font-weight:600;color:var(--ink2);letter-spacing:-.01em}
+.goal-top .tag{font-size:10px;font-weight:700;color:var(--point);background:var(--point-soft);border-radius:5px;padding:1px 6px}
+.carryopts{margin-top:2px}
+.carryopt{display:flex;align-items:flex-start;gap:10px;width:100%;text-align:left;background:var(--card);
+  border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin-top:8px}
+.carryopt .ck{width:20px;height:20px;flex:0 0 20px;border-radius:50%;border:1.6px solid var(--line);margin-top:1px;
+  display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;color:transparent}
+.carryopt .cb{min-width:0}
+.carryopt .t{display:block;font-size:13px;font-weight:700;color:var(--ink)}
+.carryopt .d{display:block;font-size:11px;color:var(--ink3);margin-top:2px;line-height:1.45}
+.carryopt.on{border-color:var(--point);background:var(--point-soft)}
+.carryopt.on .ck{background:var(--point);border-color:var(--point);color:#fff}
+.carryprev{margin-top:12px;padding-top:10px;border-top:1px dashed var(--line);font-size:11.5px;color:var(--ink2);line-height:1.55}
+.carryprev b{font-weight:700;color:var(--ink)}
 .goalsub{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:11px;padding-top:11px;border-top:1px dashed var(--line);font-size:11px;color:var(--ink3)}
 .goalsub b{color:var(--ink2);font-weight:700}
 .subbar{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
@@ -424,7 +439,7 @@ function seedData(){
     recurring: [],
     debts: [],
     records: [],
-    goals: {saving:0, savingStock:0, savingCma:0, living:0},
+    goals: {saving:0, savingStock:0, savingCma:0, living:0, livingCarry:'both'},
     goal: 0,                                  /* v1 호환용 (사용 안 함) */
     settings: {theme:'auto'},
     meta: {payDay:25, autoDebitDay:26}
@@ -459,6 +474,9 @@ function normalize(d){
   d.goals.savingStock = Number(d.goals.savingStock) || 0;
   d.goals.savingCma = Number(d.goals.savingCma) || 0;
   d.goals.living = Number(d.goals.living) || 0;
+  /* 기존 데이터에 이월 설정이 없으면 기본값 'both' (양방향 이월) */
+  d.goals.livingCarry = (d.goals.livingCarry === 'overspend_only' || d.goals.livingCarry === 'off')
+    ? d.goals.livingCarry : 'both';
   if (!d.goals.saving && Number(d.goal) > 0) { d.goals.living = Number(d.goal); }
   d.settings  = d.settings || {theme:'auto'};
   d.meta      = d.meta || s.meta;
@@ -778,8 +796,65 @@ function variableSpend(ym){
     return a + (r.debtId ? 0 : krwRec(r));
   }, 0);
 }
+/* ---------- 생활비 예산 이월 ----------
+   both          : 남은 돈·초과분 모두 다음 달 예산에 반영 (기본값)
+   overspend_only: 초과분만 다음 달에서 차감 (덜 쓴 달의 플러스 이월 없음)
+   off           : 이월 없이 매달 기본 예산만
+   이월은 '실제 변동 생활비 기록이 있는 가장 이른 달'부터 센다.
+   기록이 없는 달은 판단 근거가 없으므로 0으로 본다 (앱 시작 전 과거 달로 예산이 뻥튀기되지 않게). */
+var CARRY_LABEL = {both:'남은 돈·초과분 모두 반영', overspend_only:'초과분만 차감', off:'이월 끄기'};
+function carryMode(){
+  var m = db.goals.livingCarry;
+  return (m === 'overspend_only' || m === 'off') ? m : 'both';
+}
+function isVariableExpense(r){
+  return !!r && r.type === 'expense' && !r.debtId && /^\d{4}-\d{2}-\d{2}$/.test(String(r.date || ''));
+}
+function ymHasVariable(ym){
+  for (var i=0;i<db.records.length;i++){
+    if (isVariableExpense(db.records[i]) && String(db.records[i].date).slice(0,7) === ym) return true;
+  }
+  return false;
+}
+function firstVariableYm(){
+  var start = null;
+  db.records.forEach(function(r){
+    if (!isVariableExpense(r)) return;
+    var m = String(r.date).slice(0,7);
+    if (!start || m < start) start = m;
+  });
+  return start;
+}
+function livingCarry(ym){
+  var mode = carryMode();
+  var base = Number(db.goals.living) || 0;
+  var out = {mode:mode, base:base, amount:0, effective:base, start:null, months:[], active:false};
+  if (mode === 'off' || base <= 0) return out;
+  var start = firstVariableYm();
+  out.start = start;
+  if (!start || start >= ym) return out;
+  var carry = 0, months = [], guard = 0, m = start;
+  while (m < ym && guard++ < 240) {
+    if (ymHasVariable(m)) {
+      var spent = variableSpend(m);
+      var delta = base - spent;
+      if (mode !== 'overspend_only' || delta < 0) carry += delta;
+      months.push({ym:m, spent:spent, delta:delta, carry:carry});
+    }
+    m = shiftYm(m, 1);
+  }
+  out.amount = Math.round(carry);
+  out.effective = Math.max(0, base + out.amount);
+  out.months = months;
+  out.active = months.length > 0;
+  return out;
+}
+function carryFormula(base, amount){
+  return '기본 ' + fmt(base) + (amount > 0 ? ' + 이월 ' + fmt(amount) : (amount < 0 ? ' − 초과 ' + fmt(-amount) : ''));
+}
 function livingStats(ym){
-  var g = Number(db.goals.living) || 0;
+  var c = livingCarry(ym);
+  var g = c.effective;
   var total = daysIn(ym);
   var cur = thisMonth();
   var now = new Date();
@@ -787,7 +862,8 @@ function livingStats(ym){
   var elapsed = (ym === cur) ? now.getDate() : (ym < cur ? total : 0);
   var remainDays = (ym === cur) ? (total - now.getDate() + 1) : (ym > cur ? total : 1);
   var remain = g - spent;
-  return {goal:g, spent:spent, remain:remain, remainDays:remainDays,
+  return {goal:g, base:c.base, carry:c.amount, carryMode:c.mode, carryInfo:c,
+          spent:spent, remain:remain, remainDays:remainDays,
           perDay: remainDays > 0 ? remain / remainDays : remain, elapsed:elapsed, total:total};
 }
 function savingStats(ym){
@@ -1197,6 +1273,9 @@ function renderHome(){
   var ss = savingStats(ym);
   var ls = livingStats(ym);
   var lsPct = ls.goal ? Math.round(ls.spent / ls.goal * 100) : 0;
+  var lsPctTxt = ls.goal ? lsPct + '%' : (ls.base ? '초과' : '미설정');
+  var lsOver = ls.goal ? (ls.spent > ls.goal) : (ls.base > 0 && ls.spent > 0);
+  var lsCarryTxt = ls.carry ? carryFormula(ls.base, ls.carry) + ' = ' + fmt(ls.goal) + '원' : '';
   html += '<div class="card" id="goalCard">' +
     '<div class="card-head"><h3>이번 달 목표</h3><span class="right">저축 · 생활비</span></div>';
 
@@ -1209,11 +1288,14 @@ function renderHome(){
     '</div>';
 
   html += '<div class="goal">' +
-    '<div class="goal-top"><span class="nm">생활비 목표</span><b class="pct" style="color:' + (ls.goal && ls.spent > ls.goal ? 'var(--warn)' : 'var(--point)') + '">' + (ls.goal ? lsPct + '%' : '미설정') + '</b></div>' +
+    '<div class="goal-top"><span class="nm">생활비 목표</span>' +
+      (ls.carry ? '<span class="tag">이월 ' + (ls.carry > 0 ? '+' : '−') + man(Math.abs(ls.carry)) + '</span>' : '') +
+      '<b class="pct" style="color:' + (lsOver ? 'var(--warn)' : 'var(--point)') + '">' + lsPctTxt + '</b></div>' +
     '<div class="goal-line"><span class="v num">' + fmt(ls.spent) + '</span><span class="t">/ 목표 ' + fmt(ls.goal) + '원</span></div>' +
-    (ls.goal ? '<div class="track"><i style="width:' + Math.min(100, lsPct) + '%;background:' + (ls.spent > ls.goal ? 'var(--warn)' : 'var(--point)') + '"></i></div>' : '') +
-    '<div class="goal-foot"><span>' + (ls.goal ? (ls.remain >= 0 ? '남은 예산' : '초과') + ' · 하루 ' + fmt(Math.max(0, ls.perDay)) + '원' : '설정에서 목표를 정하세요') + '</span>' +
-      (ls.goal ? '<b class="num">' + fmt(Math.abs(ls.remain)) + '원</b>' : '') + '</div>' +
+    (lsCarryTxt ? '<div class="goal-carry">' + lsCarryTxt + '</div>' : '') +
+    ((ls.base || ls.goal) ? '<div class="track"><i style="width:' + Math.min(100, ls.goal ? lsPct : 100) + '%;background:' + (lsOver ? 'var(--warn)' : 'var(--point)') + '"></i></div>' : '') +
+    '<div class="goal-foot"><span>' + (ls.base ? (ls.remain >= 0 ? '남은 예산' : '초과') + ' · 하루 ' + fmt(Math.max(0, ls.perDay)) + '원' : '설정에서 목표를 정하세요') + '</span>' +
+      (ls.base ? '<b class="num">' + fmt(Math.abs(ls.remain)) + '원</b>' : '') + '</div>' +
     '</div>';
 
   if (ss.stockGoal > 0 || ss.cmaGoal > 0) {
@@ -1548,9 +1630,11 @@ function renderAnalytics(){
   html += '<div class="sub" style="margin-top:12px">기록 ' + fmt(exp) + ' + 고정 ' + fmt(fix) + ' = ' + fmt(cTotal) + '원</div></div>';
 
   var monthExp = exp;
+  var lsA = livingStats(ym);
   html += '<div class="card"><div class="card-head"><h3>일별 누적 지출</h3><span class="right">' + fmt(monthExp) + '원</span></div>' +
-    '<div class="chart">' + lineSVG(ym, Number(db.goals.living)||0) + '</div>' +
-    (Number(db.goals.living) ? '<div class="sub" style="margin-top:6px">점선 = 생활비 목표 ' + fmt(db.goals.living) + '원</div>' : '') +
+    '<div class="chart">' + lineSVG(ym, lsA.goal) + '</div>' +
+    (lsA.base ? '<div class="sub" style="margin-top:6px">점선 = 이번 달 생활비 예산 ' + fmt(lsA.goal) + '원' +
+      (lsA.carry ? ' (' + carryFormula(lsA.base, lsA.carry) + ')' : '') + '</div>' : '') +
     '</div>';
 
   /* 고정비 vs 변동비 */
@@ -1605,6 +1689,45 @@ function accShell(sec, icon, title, sub, value, body){
     '<span class="chev">›</span></summary>' +
     '<div class="abody">' + body + '</div></details>';
 }
+function carryOptsHTML(){
+  var mode = carryMode();
+  var rows = [
+    ['both', '남은 돈·초과분 모두 반영', '덜 쓰면 다음 달 예산이 늘고, 넘치면 줄어듭니다.'],
+    ['overspend_only', '초과분만 차감', '초과한 달만 다음 달에서 깎고, 남은 돈은 넘기지 않습니다.'],
+    ['off', '이월 끄기', '매달 기본 예산만 씁니다.']
+  ];
+  var h = '<div class="carryopts">';
+  rows.forEach(function(r){
+    h += '<button class="carryopt' + (mode === r[0] ? ' on' : '') + '" data-act="carry-mode" data-mode="' + r[0] + '" aria-pressed="' + (mode === r[0] ? 'true' : 'false') + '">' +
+      '<span class="ck" aria-hidden="true">✓</span>' +
+      '<span class="cb"><span class="t">' + r[1] + '</span><span class="d">' + r[2] + '</span></span></button>';
+  });
+  h += '</div>';
+  h += carryPreviewHTML();
+  h += '<div class="sub" style="margin-top:8px">이월 방식은 누르는 즉시 저장됩니다.</div>';
+  return h;
+}
+function carryPreviewHTML(){
+  var base = Number(db.goals.living) || 0;
+  if (carryMode() === 'off') return '<div class="carryprev">이월을 끄면 매달 기본 ' + fmt(base) + '원만 씁니다.</div>';
+  if (base <= 0) return '<div class="carryprev">기본 생활비 예산을 먼저 입력해 주세요.</div>';
+  var nxt = shiftYm(thisMonth(), 1);
+  var c = livingCarry(nxt);
+  if (!c.active) {
+    return '<div class="carryprev">' + shortMonth(nxt) + ' 예산: 이월 <b>0원</b> — 이번 달까지 변동 생활비 기록이 없습니다.</div>';
+  }
+  var prev = c.amount === 0 ? '이월 0원' : carryFormula(base, c.amount);
+  return '<div class="carryprev">' + shortMonth(nxt) + ' 예산 (지금까지 기록 기준 예상): ' + prev + ' = <b>' + fmt(c.effective) + '원</b></div>';
+}
+function settingsGoalValue(){
+  var parts = [];
+  if (db.goals.saving) parts.push(man(db.goals.saving) + '원');
+  else if (db.goals.living) parts.push('생활비 ' + man(db.goals.living) + '원');
+  else parts.push('미설정');
+  var c = livingCarry(state.month);
+  if (c.active && c.amount) parts.push('이월 ' + (c.amount > 0 ? '+' : '−') + man(Math.abs(c.amount)));
+  return parts.join(' · ');
+}
 function renderSettings(){
   var ym = state.month;
   var html = '<div class="phead"><div class="mnav"><div class="ttl">설정<small>환율 · 목표 · 고정 · 백업</small></div></div></div>';
@@ -1634,12 +1757,14 @@ function renderSettings(){
       '<div class="field" style="flex:1"><label>CMA</label><input class="inp num" id="g-cma" type="number" inputmode="numeric" min="0" step="10000" value="' + (db.goals.savingCma||'') + '" oninput="wonHint(\'g-cma\',\'g-cma-hint\')">' +
         '<div class="sub" id="g-cma-hint" style="margin-top:5px;min-height:16px">' + (db.goals.savingCma ? fmt(db.goals.savingCma) + '원' : '') + '</div></div>' +
     '</div>' +
-    '<div class="grp">생활비 지출 목표 <span>변동 지출만</span></div>' +
-    field('월 생활비', '<input class="inp num" id="g-living" type="number" inputmode="numeric" min="0" step="10000" value="' + (db.goals.living||'') + '" oninput="wonHint(\'g-living\',\'g-living-hint\')">' +
+    '<div class="grp">생활비 지출 목표 <span>변동 지출만 · 이월 전 기본 예산</span></div>' +
+    field('월 생활비 (기본 예산)', '<input class="inp num" id="g-living" type="number" inputmode="numeric" min="0" step="10000" value="' + (db.goals.living||'') + '" oninput="wonHint(\'g-living\',\'g-living-hint\')">' +
       '<div class="sub" id="g-living-hint" style="margin-top:5px;min-height:16px">' + (db.goals.living ? fmt(db.goals.living) + '원' : '') + '</div>') +
+    '<div class="grp">생활비 이월 <span>다음 달 예산에 반영</span></div>' +
+    carryOptsHTML() +
     '<button class="ghost" data-act="save-goals">목표 저장</button>' +
-    '<div class="sub" style="margin-top:10px">저축 목표는 체크한 투자·저축 항목으로, 생활비 목표는 기록된 변동 지출로 채워집니다.</div>';
-  html += accShell('goal', '🎯', '목표 설정', '저축 · 생활비', db.goals.saving ? man(db.goals.saving) + '원' : '미설정', gBody);
+    '<div class="sub" style="margin-top:10px">저축 목표는 체크한 투자·저축 항목으로, 생활비 목표는 기록된 변동 지출로 채워집니다. 이월은 실제 변동 생활비 기록이 있는 첫 달부터 계산합니다.</div>';
+  html += accShell('goal', '🎯', '목표 설정', '저축 · 생활비 · 이월', settingsGoalValue(), gBody);
 
   /* 고정 수입 */
   var inBody = '';
@@ -2427,6 +2552,13 @@ document.addEventListener('click', function(ev){
     case 'fx-refresh': refreshFX(true); break;
     case 'save-fx-manual': saveFXManual(); break;
     case 'save-goals': saveGoals(); break;
+    case 'carry-mode': {
+      var cm = el.getAttribute('data-mode');
+      db.goals.livingCarry = (cm === 'overspend_only' || cm === 'off') ? cm : 'both';
+      persist(); render();
+      toast('생활비 이월: ' + (CARRY_LABEL[carryMode()] || ''));
+      break;
+    }
     case 'check-mode':
       state.checkMode = el.getAttribute('data-mode');
       render(); break;

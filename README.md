@@ -2,8 +2,6 @@
 
 내 기기에만 저장되는 가계부 웹앱. 서버·계정·로그인·외부 라이브러리 0개 — `index.html` 한 파일로 동작하고, 데이터는 브라우저 localStorage에만 저장됩니다.
 
-https://wscdw0.github.io/P/
-
 ## v3 화면 구조 — 하단 5탭 + 플로팅 `+`
 
 | 탭 | 내용 |
@@ -17,6 +15,20 @@ https://wscdw0.github.io/P/
 
 - 기록은 달력의 기록 줄을 누르면 수정, `✕`로 삭제할 수 있습니다.
 - 체크리스트의 동그라미를 누르면 그 달 실제 기록으로 반영됩니다.
+
+## 생활비 예산 자동 이월 (v4)
+
+월 생활비 목표는 기본 예산이고, 설정 → 목표 설정에서 이월 방식을 고를 수 있습니다.
+
+| 방식 | 동작 |
+|---|---|
+| `남은 돈·초과분 모두 반영` (기본) | 덜 쓴 달은 다음 달 예산이 늘고, 넘친 달은 줄어듭니다 |
+| `초과분만 차감` | 넘친 달의 초과분만 다음 달에서 깎고, 남은 돈은 넘기지 않습니다 |
+| `이월 끄기` | 매달 기본 예산만 씁니다 |
+
+- 이번 달 유효 예산 = `max(0, 기본 예산 + 이월)`이며, 홈의 생활비 목표 카드에 `기본 400,000 + 이월 50,000 = 450,000원`처럼 계산 내역이 표시됩니다.
+- 이월은 **실제 변동 생활비 기록이 있는 가장 이른 달**부터만 계산합니다. 앱을 시작하기 전 과거 달이나 기록이 없는 달로 예산이 부풀지 않습니다.
+- 기존 데이터에 설정이 없으면 기본값 `both`로 동작합니다.
 
 ## 이 저장소에는 개인 데이터가 없습니다
 
@@ -34,18 +46,16 @@ https://wscdw0.github.io/P/
 |---|---|
 | `index.html` | 앱 본체 (외부 의존성 0개) |
 | `manifest.webmanifest` | 홈 화면 앱 이름·색·아이콘 |
-| `sw.js` | 오프라인 캐시 (캐시명 `ledger-app-v3`, 네트워크 우선) |
+| `sw.js` | 오프라인 캐시 (캐시명 `ledger-app-v4`, 네트워크 우선) |
 | `icon-512.png`, `icon-1024.png`, `apple-touch-icon.png` | 아이콘 |
 | `tests/verify.py` | 390×844 headless Chromium 검증 스크립트 |
 
-모든 경로가 상대 경로(`./`)라 GitHub Pages 같은 서브패스(`/ledger-app/`)에서도 그대로 동작합니다.
+모든 경로가 상대 경로(`./`)라 GitHub Pages 같은 서브패스(`/P/`)에서도 그대로 동작합니다.
 
-## GitHub Pages로 배포하기
+## 배포
+
+https://wscdw0.github.io/P/ (GitHub Pages · `main` 브랜치 루트)
 
 ```bash
-git clone https://github.com/<user>/ledger-app.git
-cd ledger-app
-# 파일 복사 후
-git add -A && git commit -m "ledger app" && git push origin main
-# Settings → Pages → Source: Deploy from a branch → main / (root)
+git add -A && git commit -m "가계부 v4 — 생활비 예산 자동 이월" && git push origin main
 ```
